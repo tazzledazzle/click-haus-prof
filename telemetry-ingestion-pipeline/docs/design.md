@@ -136,6 +136,22 @@ Implemented in `internal/flush`. Until a saved range has been rebuilt, size and 
 
 Batches are per partition. At 50,000 events/s across 12 partitions, each partition receives about 4,200 events/s, so a 5 s maximum wait gives inserts of about 20,000 events and 2.4 inserts/s per table.
 
+### Rejected batches (decided: dead-letter and move on)
+
+A batch that can never be inserted is published to `cache.events.dlq`, record by record, and its offset is committed. Only errors caused by the rows themselves count:
+
+- a violated `CHECK` constraint
+- a value out of range
+- more partitions in one insert block than the server allows
+
+Everything else retries, including unrecognized errors, missing tables and authentication failures. Those affect every batch, and dead-lettering them would empty the topic into the DLQ. Client-side conversion errors also retry, because schema drift causes them for every batch.
+
+Each DLQ record keeps the original value and has these headers: `source`, `token`, `reason` and `inserted`. `inserted` lists the tables that already hold the batch.
+
+**Replaying is not automatic, and copying records back to the main topic is not safe.** They get new offsets, so new tokens, and every table listed in `inserted` counts them again. A replay tool must skip those tables. A crash between publishing and committing can also leave DLQ copies of a batch that was later inserted.
+
+The DLQ has finite retention. Alert on any rejection, and fix and replay before the records expire.
+
 ## 6. ClickHouse
 
 Versioned SQL in `schema/migrations/`, applied by an idempotent Job. `tenant` leads every sort key.

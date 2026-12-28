@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -261,7 +262,7 @@ func TestRejectedBatchGoesToDLQAndTheOffsetMovesOn(t *testing.T) {
 				t.Fatalf("dlq = %+v", f.dlq)
 			}
 			d := f.dlq[0]
-			if d.Offset != 100 || d.Token != "cache.events.v1:3:100:101" || d.Inserted != inserted || d.Reason == "" {
+			if d.Offset != 100 || d.Token != "cache.events.v1:3:100:101" || strings.Join(d.Inserted, ",") != inserted || d.Reason == "" {
 				t.Fatalf("dead record = %+v, want inserted %q", d, inserted)
 			}
 			if reported == nil {

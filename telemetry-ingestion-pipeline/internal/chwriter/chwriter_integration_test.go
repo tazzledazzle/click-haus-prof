@@ -4,6 +4,7 @@ package chwriter
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -114,4 +115,49 @@ func TestRepeatedTokenHasNoEffect(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("counted events after a new batch", "SELECT sum(cnt) FROM action_counters", 4)
+}
+
+// These provoke the errors from a real server, so the codes are not guesses.
+func TestRealServerRejections(t *testing.T) {
+	w, ctx := setup(t), context.Background()
+	row := func(day int) flush.Row {
+		return flush.Row{SampleRate: 1, Event: event.Event{
+			TS: time.Now().UTC().AddDate(0, 0, day), Tenant: "acme", RequestID: uint64(day) + 1,
+			InvocationID: "3f2b8c1e-9d4a-4f6b-8a2e-1c5d7e9f0a1b", Mnemonic: "Javac",
+			Method: event.MethodGetActionResult, Outcome: event.OutcomeMiss,
+		}}
+	}
+
+	spread := make([]flush.Row, 120) // more daily partitions than one block may touch
+	for i := range spread {
+		spread[i] = row(i)
+	}
+	if err := w.InsertRows(ctx, "t:0:0:0", spread); !errors.Is(err, flush.ErrRejected) {
+		t.Errorf("too many partitions: %v, want a rejection", err)
+	}
+
+	if err := w.conn.Exec(ctx, "ALTER TABLE action_requests ADD CONSTRAINT small CHECK latency_ms < 1000"); err != nil {
+		t.Fatal(err)
+	}
+	slow := row(0)
+	slow.LatencyMS = 5000
+	if err := w.InsertRows(ctx, "t:0:1:1", []flush.Row{slow}); !errors.Is(err, flush.ErrRejected) {
+		t.Errorf("constraint violation: %v, want a rejection", err)
+	}
+
+	missing, err := Open(ctx, Options{Addr: os.Getenv("CLICKHOUSE_ADDR"), Username: "gbj", Password: "gbj", Database: "default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An empty database has no tables: a setup problem that must not be dead-lettered.
+	if err := missing.conn.Exec(ctx, "CREATE DATABASE IF NOT EXISTS gbj_empty"); err != nil {
+		t.Fatal(err)
+	}
+	empty, err := Open(ctx, Options{Addr: os.Getenv("CLICKHOUSE_ADDR"), Username: "gbj", Password: "gbj", Database: "gbj_empty"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := empty.InsertRows(ctx, "t:0:2:2", []flush.Row{row(0)}); err == nil || errors.Is(err, flush.ErrRejected) {
+		t.Errorf("missing table: %v, want a retryable error", err)
+	}
 }

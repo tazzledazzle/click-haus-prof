@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"sync"
 	"testing"
 	"time"
@@ -30,6 +31,7 @@ type store struct {
 	counted  uint64
 	rows     int
 	failRows bool
+	reject   bool // refuse row inserts as bad data
 }
 
 func (s *store) InsertCounters(_ context.Context, token string, rows []counters.Row) error {
@@ -49,6 +51,9 @@ func (s *store) InsertRows(_ context.Context, token string, rows []flush.Row) er
 	defer s.mu.Unlock()
 	if s.failRows {
 		return errors.New("clickhouse is down")
+	}
+	if s.reject {
+		return flush.Rejected(errors.New("too many partitions"))
 	}
 	if !s.seen["r"+token] {
 		s.seen["r"+token] = true
@@ -216,4 +221,40 @@ func TestUndecodableRecordGoesToDLQ(t *testing.T) {
 	if len(got) != 1 || string(got[0].Value) != "junk" {
 		t.Fatalf("dlq records = %v", got)
 	}
+}
+
+func TestRejectedBatchReachesDLQWithReplayHeadersAndConsumptionContinues(t *testing.T) {
+	brokers, cl := cluster(t)
+	value := events(3)
+	produce(t, cl, value)
+	s := &store{seen: map[string]bool{}, reject: true}
+	defer start(t, brokers, s)()
+
+	reader, err := kgo.NewClient(kgo.SeedBrokers(brokers...), kgo.ConsumeTopics(dlq))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	got := reader.PollFetches(ctx).Records()
+	if len(got) != 1 || string(got[0].Value) != string(value) {
+		t.Fatalf("dlq records = %v", got)
+	}
+	headers := map[string]string{}
+	for _, h := range got[0].Headers {
+		headers[h.Key] = string(h.Value)
+	}
+	want := map[string]string{
+		"source": "cache.events.v1/0/0", "token": "cache.events.v1:0:0:0", "inserted": "counters",
+		"reason": "batch rejected: too many partitions",
+	}
+	if !maps.Equal(headers, want) {
+		t.Fatalf("headers = %v, want %v", headers, want)
+	}
+
+	eventually(t, "the offset to move on", func() bool {
+		at, md := committed(t, cl)
+		return at == 1 && md == ""
+	})
 }

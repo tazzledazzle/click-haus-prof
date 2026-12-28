@@ -84,5 +84,5 @@ func (w *Writer) insert(ctx context.Context, token, query string, n int, row fun
 			return err
 		}
 	}
-	return batch.Send()
+	return classify(batch.Send())
 }

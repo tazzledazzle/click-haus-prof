@@ -32,5 +32,5 @@ Ports on 127.0.0.1: Kafka 19092, ClickHouse 19000 and 18123, OTLP 14317. Credent
 - Prometheus metrics and Grafana dashboards
 - Terraform, Helm charts, Argo CD applications, CI and container images
 - Generator stages from a config file, fault injection, log-normal invocation sizes
-- A limit on retries for inserts that can never succeed: the partition stalls and retries
+- A tool to replay the dead-letter topic, and an alert on rejections (today they are only logged). See "Rejected batches" in [the design](docs/design.md) before replaying by hand
 - Phase 2: quotas, limits, cost attribution, SLOs and runbooks

@@ -2,6 +2,7 @@ package flush
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"time"
@@ -38,10 +39,28 @@ type Store interface {
 	InsertDeadLetters(ctx context.Context, token string, rows []DeadLetter) error
 }
 
-// DLQ receives records that cannot be decoded.
+// DLQ receives records that will never reach the database.
 type DLQ interface {
-	Publish(ctx context.Context, tp TopicPartition, offset int64, value []byte) error
+	Publish(ctx context.Context, r DeadRecord) error
 }
+
+// DeadRecord is a Kafka record on its way to the dead-letter topic.
+type DeadRecord struct {
+	TP       TopicPartition
+	Offset   int64
+	Value    []byte
+	Reason   string
+	Token    string
+	Inserted []string // tables that already hold this batch
+}
+
+// ErrRejected marks an insert that failed because of the batch's own data, so
+// retrying cannot help. A Store must not use it for outages or for errors that
+// would affect every batch, such as a missing table.
+var ErrRejected = errors.New("batch rejected")
+
+// Rejected wraps err so that errors.Is(err, ErrRejected) holds.
+func Rejected(err error) error { return fmt.Errorf("%w: %w", ErrRejected, err) }
 
 type Flusher struct {
 	Committer  Committer
@@ -51,9 +70,12 @@ type Flusher struct {
 
 	Backoff time.Duration // first retry delay; doubles up to 30 s
 	OnError func(error)   // optional, called for every failed attempt
+
+	OnReject func(Batch, error) // optional, called when a batch is dead-lettered
 }
 
-// Flush writes one batch: save intent, insert, commit.
+// Flush writes one batch: save intent, insert, commit. A rejected batch is
+// published to the DLQ instead, and then committed.
 func (f *Flusher) Flush(ctx context.Context, b Batch) error {
 	if err := f.Committer.Commit(ctx, b.TP, b.First, IntentMetadata(b.End)); err != nil {
 		return fmt.Errorf("save intent: %w", err)
@@ -65,10 +87,10 @@ func (f *Flusher) Flush(ctx context.Context, b Batch) error {
 		dead  []DeadLetter
 	)
 	for _, r := range b.Records {
-		if r.Undecodable != nil {
+		if r.Undecodable {
 			// The DLQ is at-least-once: a replay publishes it again.
-			if err := f.DLQ.Publish(ctx, b.TP, r.Offset, r.Undecodable); err != nil {
-				return fmt.Errorf("publish to dlq: %w", err)
+			if err := f.publish(ctx, b, r, "undecodable", nil); err != nil {
+				return err
 			}
 			continue
 		}
@@ -87,25 +109,66 @@ func (f *Flusher) Flush(ctx context.Context, b Batch) error {
 		}
 	}
 
-	token := b.Token()
-	if len(valid) > 0 {
-		if err := f.Store.InsertCounters(ctx, token, counters.Aggregate(valid)); err != nil {
-			return fmt.Errorf("insert counters: %w", err)
-		}
-	}
-	if len(rows) > 0 {
-		if err := f.Store.InsertRows(ctx, token, rows); err != nil {
-			return fmt.Errorf("insert rows: %w", err)
-		}
-	}
-	if len(dead) > 0 {
-		if err := f.Store.InsertDeadLetters(ctx, token, dead); err != nil {
-			return fmt.Errorf("insert dead letters: %w", err)
-		}
+	if err := f.insert(ctx, b, valid, rows, dead); err != nil {
+		return err
 	}
 
 	if err := f.Committer.Commit(ctx, b.TP, b.End+1, ""); err != nil {
 		return fmt.Errorf("commit: %w", err)
+	}
+	return nil
+}
+
+// insert writes the batch, dead-lettering all of it if the database rejects it.
+func (f *Flusher) insert(ctx context.Context, b Batch, valid []event.Event, rows []Row, dead []DeadLetter) error {
+	token := b.Token()
+	steps := []struct {
+		name string
+		n    int
+		run  func() error
+	}{
+		{"counters", len(valid), func() error { return f.Store.InsertCounters(ctx, token, counters.Aggregate(valid)) }},
+		{"rows", len(rows), func() error { return f.Store.InsertRows(ctx, token, rows) }},
+		{"deadletters", len(dead), func() error { return f.Store.InsertDeadLetters(ctx, token, dead) }},
+	}
+	var inserted []string
+	for _, step := range steps {
+		if step.n == 0 {
+			continue
+		}
+		err := step.run()
+		if errors.Is(err, ErrRejected) {
+			return f.reject(ctx, b, inserted, err)
+		}
+		if err != nil {
+			return fmt.Errorf("insert %s: %w", step.name, err)
+		}
+		inserted = append(inserted, step.name)
+	}
+	return nil
+}
+
+func (f *Flusher) reject(ctx context.Context, b Batch, inserted []string, cause error) error {
+	for _, r := range b.Records {
+		if r.Undecodable {
+			continue // already published
+		}
+		if err := f.publish(ctx, b, r, cause.Error(), inserted); err != nil {
+			return err
+		}
+	}
+	if f.OnReject != nil {
+		f.OnReject(b, cause)
+	}
+	return nil
+}
+
+func (f *Flusher) publish(ctx context.Context, b Batch, r Record, reason string, inserted []string) error {
+	err := f.DLQ.Publish(ctx, DeadRecord{
+		TP: b.TP, Offset: r.Offset, Value: r.Value, Reason: reason, Token: b.Token(), Inserted: inserted,
+	})
+	if err != nil {
+		return fmt.Errorf("publish to dlq: %w", err)
 	}
 	return nil
 }

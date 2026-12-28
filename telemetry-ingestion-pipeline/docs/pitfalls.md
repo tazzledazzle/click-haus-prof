@@ -13,6 +13,9 @@ Each entry gives the failure, the guard and how to prove the guard works. Compan
 | Records larger than `max_message_bytes` are rejected | Cap the Collector batch size | Send an invocation with very large events |
 | Offsets auto-committed before the insert succeeds | Disable auto-commit | Kill the ingester between fetch and insert |
 
+| A setup error is treated as bad data, and the whole topic drains into the DLQ, which then expires | Allow list of data errors; everything else retries | Point the ingester at a database with no tables |
+| Dead-lettered records expire before anyone replays them | Alert on every rejection; give the DLQ its own longer retention | Reject a batch and check the alert |
+
 ## Duplicates and wrong numbers
 
 | Pitfall | Guard | Test |

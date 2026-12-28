@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -65,6 +66,9 @@ func New(cfg Config, decode Decoder, store flush.Store) (*Consumer, error) {
 	c.flusher = &flush.Flusher{
 		Committer: c, Store: store, DLQ: c, SampleRate: cfg.SampleRate,
 		OnError: func(err error) { slog.Error("flush failed, retrying", "err", err) },
+		OnReject: func(b flush.Batch, err error) {
+			slog.Error("batch rejected and sent to the dead-letter topic", "token", b.Token(), "err", err)
+		},
 	}
 	client, err := kgo.NewClient(
 		kgo.SeedBrokers(cfg.Brokers...),
@@ -123,10 +127,10 @@ func (c *Consumer) Run(ctx context.Context) error {
 func (c *Consumer) dispatch(ctx context.Context, partition int32, records []*kgo.Record) error {
 	decoded := make([]flush.Record, len(records))
 	for i, r := range records {
-		rec := flush.Record{Offset: r.Offset, Arrived: time.Now()}
+		rec := flush.Record{Offset: r.Offset, Value: r.Value, Arrived: time.Now()}
 		events, err := c.decode(r.Value)
 		if err != nil {
-			rec.Undecodable = append([]byte{}, r.Value...) // non-nil even when empty
+			rec.Undecodable = true
 		} else {
 			rec.Events = events
 		}
@@ -289,10 +293,16 @@ func (c *Consumer) Commit(ctx context.Context, tp flush.TopicPartition, offset i
 	return result
 }
 
-// Publish implements flush.DLQ.
-func (c *Consumer) Publish(ctx context.Context, tp flush.TopicPartition, offset int64, value []byte) error {
+// Publish implements flush.DLQ. The headers carry what a replay needs to know.
+func (c *Consumer) Publish(ctx context.Context, r flush.DeadRecord) error {
+	header := func(k, v string) kgo.RecordHeader { return kgo.RecordHeader{Key: k, Value: []byte(v)} }
 	return c.client.ProduceSync(ctx, &kgo.Record{
-		Topic: c.cfg.DLQTopic, Value: value,
-		Headers: []kgo.RecordHeader{{Key: "source", Value: fmt.Appendf(nil, "%s/%d/%d", tp.Topic, tp.Partition, offset)}},
+		Topic: c.cfg.DLQTopic, Value: r.Value,
+		Headers: []kgo.RecordHeader{
+			header("source", fmt.Sprintf("%s/%d/%d", r.TP.Topic, r.TP.Partition, r.Offset)),
+			header("token", r.Token),
+			header("reason", r.Reason),
+			header("inserted", strings.Join(r.Inserted, ",")),
+		},
 	}).FirstErr()
 }

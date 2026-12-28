@@ -26,7 +26,8 @@ type TopicPartition struct {
 type Record struct {
 	Offset      int64
 	Events      []event.Event
-	Undecodable []byte // the raw value, set only when decoding failed
+	Value       []byte // the raw record, kept for the dead-letter topic
+	Undecodable bool
 	Arrived     time.Time
 }
 
