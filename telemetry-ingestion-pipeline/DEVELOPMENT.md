@@ -24,7 +24,7 @@ Ports on 127.0.0.1: Kafka 19092, ClickHouse 19000 and 18123, OTLP 14317. Credent
 | `internal/chwriter` | ClickHouse inserts with deduplication tokens |
 | `internal/otlp` | Event to OTLP logs and back |
 | `internal/{validate,sample,counters,gen}` | Pure logic |
-| `schema/migrations` | ClickHouse schema |
+| `charts/clickhouse-app/migrations` | ClickHouse schema, also used by Compose and tests |
 | `deploy/compose` | Local stack |
 
 ## Not built yet

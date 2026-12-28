@@ -298,3 +298,35 @@ func TestUndecodableRecordIsPublishedOnceWhenItsBatchIsRejected(t *testing.T) {
 		t.Fatalf("dlq = %+v, want one entry per record", f.dlq)
 	}
 }
+
+func TestStatsAreReportedOncePerCommittedBatch(t *testing.T) {
+	f := newFake()
+	var got []Stats
+	fl := flusher(f)
+	fl.OnFlush = func(s Stats) { got = append(got, s) }
+	r := rec(100, 3)
+	r.Events[0].Outcome = "maybe"
+	bad := Record{Offset: 101, Value: []byte("x"), Undecodable: true}
+
+	f.failOn = "commit-done" // a failed attempt must not be counted
+	if err := fl.Flush(context.Background(), batch(r, bad)); err == nil || len(got) != 0 {
+		t.Fatalf("err=%v stats=%+v", err, got)
+	}
+	f.failOn = ""
+	if err := fl.Flush(context.Background(), batch(r, bad)); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Written != 2 || got[0].Invalid["bad_outcome"] != 1 || got[0].Undecodable != 1 {
+		t.Fatalf("stats = %+v", got)
+	}
+
+	f.rejectOn = "counters"
+	r2 := rec(200, 4)
+	r2.Value = []byte("y")
+	if err := fl.Flush(context.Background(), batch(r2)); err != nil {
+		t.Fatal(err)
+	}
+	if s := got[1]; s.Written != 0 || s.Rejected != 4 || s.RejectedRecords != 1 {
+		t.Fatalf("stats = %+v", s)
+	}
+}

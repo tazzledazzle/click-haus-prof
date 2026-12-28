@@ -1,0 +1,4 @@
+apiVersion: v2
+name: gbj-kafka
+description: Strimzi Kafka cluster and GBJ topics. Needs the Strimzi operator.
+version: 0.1.0

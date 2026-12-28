@@ -5,15 +5,18 @@ import (
 	"cmp"
 	"context"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/tazzledazzle/click-haus-prof/telemetry-ingestion-pipeline/internal/chwriter"
 	"github.com/tazzledazzle/click-haus-prof/telemetry-ingestion-pipeline/internal/consume"
 	"github.com/tazzledazzle/click-haus-prof/telemetry-ingestion-pipeline/internal/flush"
+	"github.com/tazzledazzle/click-haus-prof/telemetry-ingestion-pipeline/internal/metrics"
 	"github.com/tazzledazzle/click-haus-prof/telemetry-ingestion-pipeline/internal/otlp"
 )
 
@@ -38,6 +41,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	observed := metrics.New()
+	ready := &atomic.Bool{}
+	go serve(env("METRICS_ADDR", ":9090"), observed, ready)
+
 	consumer, err := consume.New(consume.Config{
 		Brokers:    strings.Split(env("KAFKA_BROKERS", "localhost:19092"), ","),
 		Group:      env("KAFKA_GROUP", "ingester"),
@@ -45,10 +52,28 @@ func run() error {
 		DLQTopic:   env("KAFKA_DLQ_TOPIC", "cache.events.dlq"),
 		Policy:     flush.Policy{MaxEvents: 20_000, MaxWait: 5 * time.Second},
 		SampleRate: 20,
+		Observer:   observed,
 	}, otlp.Decode, store)
 	if err != nil {
 		return err
 	}
+	ready.Store(true)
 	slog.Info("ingester running")
 	return consumer.Run(ctx)
+}
+
+// serve exposes metrics and probes. The process is useless to operate blind,
+// so a failure to listen ends it.
+func serve(addr string, m *metrics.Ingester, ready *atomic.Bool) {
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", m.Handler())
+	mux.HandleFunc("GET /healthz", func(http.ResponseWriter, *http.Request) {})
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
+		if !ready.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	})
+	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	slog.Error("metrics server stopped", "err", srv.ListenAndServe())
+	os.Exit(1)
 }

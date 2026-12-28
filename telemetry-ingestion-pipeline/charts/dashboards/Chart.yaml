@@ -1,0 +1,4 @@
+apiVersion: v2
+name: gbj-dashboards
+description: Grafana dashboards, picked up by the Grafana sidecar.
+version: 0.1.0

@@ -1,0 +1,101 @@
+groups:
+  - name: gbj-pipeline
+    rules:
+      - alert: GbjBatchRejected
+        expr: increase(gbj_rejected_batches_total[10m]) > 0
+        labels: {severity: page}
+        annotations:
+          summary: ClickHouse refused a batch; it is in the dead-letter topic and expires with it.
+          runbook: runbooks/alerts.md#gbjbatchrejected
+      - alert: GbjFlushFailing
+        expr: rate(gbj_flush_errors_total[5m]) > 0
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: Inserts or commits keep failing and are being retried.
+          runbook: runbooks/alerts.md#gbjflushfailing
+      - alert: GbjConsumerLagHigh
+        expr: sum(kafka_consumergroup_lag{consumergroup="ingester"}) > 500
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: The ingester is falling behind Kafka.
+          runbook: runbooks/alerts.md#gbjconsumerlaghigh
+      - alert: GbjIngesterDown
+        expr: absent(up{job="ingester"} == 1)
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: No ingester is being scraped.
+          runbook: runbooks/alerts.md#gbjingesterdown
+      - alert: GbjCollectorDroppingData
+        expr: >
+          sum(rate(otelcol_exporter_send_failed_log_records_total[5m])) > 0
+          or sum(rate(otelcol_receiver_refused_log_records_total[5m])) > 0
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: The Collector is refusing or failing to deliver events.
+          runbook: runbooks/alerts.md#gbjcollectordroppingdata
+      - alert: GbjDeadLetterSpike
+        expr: >
+          sum(rate(gbj_events_total{result="invalid"}[10m]))
+          > 0.01 * sum(rate(gbj_events_total{result="written"}[10m]))
+        for: 10m
+        labels: {severity: ticket}
+        annotations:
+          summary: More than 1% of events fail validation.
+          runbook: runbooks/alerts.md#gbjdeadletterspike
+
+  # Completeness SLO, 99.9%. Lost means refused or undeliverable at the
+  # Collector, or rejected by ClickHouse. Invalid events are kept, so not lost.
+  - name: gbj-slo
+    rules:
+      - record: gbj:lost_ratio:5m
+        expr: &lost >
+          (
+            (sum(rate(gbj_events_total{result="rejected"}[5m])) or vector(0))
+            + (sum(rate(otelcol_exporter_send_failed_log_records_total[5m])) or vector(0))
+            + (sum(rate(otelcol_receiver_refused_log_records_total[5m])) or vector(0))
+          ) / clamp_min(
+            sum(rate(otelcol_receiver_accepted_log_records_total[5m]))
+            + (sum(rate(otelcol_receiver_refused_log_records_total[5m])) or vector(0)), 1)
+      - record: gbj:lost_ratio:30m
+        expr: >
+          (
+            (sum(rate(gbj_events_total{result="rejected"}[30m])) or vector(0))
+            + (sum(rate(otelcol_exporter_send_failed_log_records_total[30m])) or vector(0))
+            + (sum(rate(otelcol_receiver_refused_log_records_total[30m])) or vector(0))
+          ) / clamp_min(
+            sum(rate(otelcol_receiver_accepted_log_records_total[30m]))
+            + (sum(rate(otelcol_receiver_refused_log_records_total[30m])) or vector(0)), 1)
+      - record: gbj:lost_ratio:1h
+        expr: >
+          (
+            (sum(rate(gbj_events_total{result="rejected"}[1h])) or vector(0))
+            + (sum(rate(otelcol_exporter_send_failed_log_records_total[1h])) or vector(0))
+            + (sum(rate(otelcol_receiver_refused_log_records_total[1h])) or vector(0))
+          ) / clamp_min(
+            sum(rate(otelcol_receiver_accepted_log_records_total[1h]))
+            + (sum(rate(otelcol_receiver_refused_log_records_total[1h])) or vector(0)), 1)
+      - record: gbj:lost_ratio:6h
+        expr: >
+          (
+            (sum(rate(gbj_events_total{result="rejected"}[6h])) or vector(0))
+            + (sum(rate(otelcol_exporter_send_failed_log_records_total[6h])) or vector(0))
+            + (sum(rate(otelcol_receiver_refused_log_records_total[6h])) or vector(0))
+          ) / clamp_min(
+            sum(rate(otelcol_receiver_accepted_log_records_total[6h]))
+            + (sum(rate(otelcol_receiver_refused_log_records_total[6h])) or vector(0)), 1)
+      - alert: GbjErrorBudgetFastBurn
+        expr: gbj:lost_ratio:1h > 14 * 0.001 and gbj:lost_ratio:5m > 14 * 0.001
+        labels: {severity: page}
+        annotations:
+          summary: The completeness error budget is burning 14 times too fast.
+          runbook: runbooks/alerts.md#gbjerrorbudgetfastburn
+      - alert: GbjErrorBudgetSlowBurn
+        expr: gbj:lost_ratio:6h > 6 * 0.001 and gbj:lost_ratio:30m > 6 * 0.001
+        labels: {severity: ticket}
+        annotations:
+          summary: The completeness error budget is burning 6 times too fast.
+          runbook: runbooks/alerts.md#gbjerrorbudgetslowburn

@@ -1,0 +1,16 @@
+image: gbj:dev
+replicas: 2
+kafka:
+  brokers: gbj-kafka-bootstrap:9092
+clickhouse:
+  addr: clickhouse-gbj:9000
+  credentialsSecret: clickhouse-credentials
+resources:
+  requests: {cpu: 100m, memory: 128Mi}
+  limits: {memory: 768Mi}
+# Dead-letter replay. A dry run unless apply is true.
+replay:
+  enabled: false
+  apply: false
+  skipRejected: false
+  runId: "1" # change to run the Job again

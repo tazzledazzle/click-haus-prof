@@ -25,6 +25,13 @@ type Config struct {
 	DLQTopic   string
 	Policy     flush.Policy
 	SampleRate uint16
+	Observer   Observer // optional
+}
+
+// Observer is told about flush outcomes, for metrics.
+type Observer interface {
+	Flushed(flush.Stats)
+	Failed(error)
 }
 
 // Decoder turns a Kafka record value into events.
@@ -65,10 +72,18 @@ func New(cfg Config, decode Decoder, store flush.Store) (*Consumer, error) {
 	}
 	c.flusher = &flush.Flusher{
 		Committer: c, Store: store, DLQ: c, SampleRate: cfg.SampleRate,
-		OnError: func(err error) { slog.Error("flush failed, retrying", "err", err) },
+		OnError: func(err error) {
+			slog.Error("flush failed, retrying", "err", err)
+			if cfg.Observer != nil {
+				cfg.Observer.Failed(err)
+			}
+		},
 		OnReject: func(b flush.Batch, err error) {
 			slog.Error("batch rejected and sent to the dead-letter topic", "token", b.Token(), "err", err)
 		},
+	}
+	if cfg.Observer != nil {
+		c.flusher.OnFlush = cfg.Observer.Flushed
 	}
 	client, err := kgo.NewClient(
 		kgo.SeedBrokers(cfg.Brokers...),

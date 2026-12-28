@@ -258,3 +258,40 @@ func TestRejectedBatchReachesDLQWithReplayHeadersAndConsumptionContinues(t *test
 		return at == 1 && md == ""
 	})
 }
+
+type recorder struct {
+	mu      sync.Mutex
+	written int
+}
+
+func (r *recorder) Flushed(s flush.Stats) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.written += s.Written
+}
+
+func (r *recorder) Failed(error) {}
+
+func TestReportsCommittedBatchesToTheObserver(t *testing.T) {
+	brokers, cl := cluster(t)
+	produce(t, cl, events(4))
+	obs := &recorder{}
+	c, err := New(Config{
+		Brokers: brokers, Group: group, Topic: topic, DLQTopic: dlq,
+		Policy:   flush.Policy{MaxEvents: 10, MaxWait: 50 * time.Millisecond},
+		Observer: obs,
+	}, decodeJSON, &store{seen: map[string]bool{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- c.Run(ctx) }()
+	eventually(t, "the observer", func() bool {
+		obs.mu.Lock()
+		defer obs.mu.Unlock()
+		return obs.written == 4
+	})
+	cancel()
+	<-done
+}

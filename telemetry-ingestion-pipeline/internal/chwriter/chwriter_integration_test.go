@@ -36,7 +36,7 @@ func setup(t *testing.T) *Writer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	schema, err := os.ReadFile("../../schema/migrations/0001_init.sql")
+	schema, err := os.ReadFile("../../charts/clickhouse-app/migrations/0001_init.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

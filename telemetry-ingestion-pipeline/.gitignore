@@ -1,1 +1,4 @@
 /bin/
+terraform/**/.terraform/
+terraform/**/*.tfstate*
+terraform/**/kubeconfig

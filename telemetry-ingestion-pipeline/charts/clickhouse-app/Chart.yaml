@@ -1,0 +1,4 @@
+apiVersion: v2
+name: gbj-clickhouse
+description: ClickHouse installation and schema migration. Needs the Altinity operator.
+version: 0.1.0

@@ -1,0 +1,31 @@
+# kube-prometheus-stack, trimmed for a laptop.
+prometheus:
+  prometheusSpec:
+    # Pick up monitors and rules from every chart, not only this release.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    retention: 24h
+    resources:
+      requests: {cpu: 100m, memory: 512Mi}
+kubeEtcd: {enabled: false}
+kubeControllerManager: {enabled: false}
+kubeScheduler: {enabled: false}
+kubeProxy: {enabled: false}
+grafana:
+  adminPassword: gbj # local only; reach it with kubectl port-forward
+  plugins: [grafana-clickhouse-datasource] # downloaded when Grafana starts
+  sidecar:
+    dashboards: {searchNamespace: ALL}
+  additionalDataSources:
+    - name: ClickHouse
+      type: grafana-clickhouse-datasource
+      uid: clickhouse
+      jsonData:
+        host: clickhouse-gbj.gbj.svc
+        port: 9000
+        protocol: native
+        username: gbj
+        defaultDatabase: telemetry
+      secureJsonData:
+        password: gbj # matches charts/clickhouse-app

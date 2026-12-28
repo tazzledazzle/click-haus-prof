@@ -1,0 +1,38 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: clickhouse-migrations
+data:
+  {{- (.Files.Glob "migrations/*.sql").AsConfig | nindent 2 }}
+---
+# Runs after each install or upgrade (a PostSync hook under Argo CD). Every
+# statement is IF NOT EXISTS, so repeating it is safe.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: clickhouse-migrate
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: migrate
+          image: {{ .Values.image }}
+          env:
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom: {secretKeyRef: {name: clickhouse-credentials, key: password}}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              ch() { clickhouse-client --host clickhouse-gbj --user gbj --password "$CLICKHOUSE_PASSWORD" "$@"; }
+              until ch -q "CREATE DATABASE IF NOT EXISTS telemetry"; do sleep 5; done
+              for f in /migrations/*.sql; do ch --database telemetry --queries-file "$f"; done
+          volumeMounts:
+            - {name: migrations, mountPath: /migrations}
+      volumes:
+        - name: migrations
+          configMap: {name: clickhouse-migrations}

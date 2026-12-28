@@ -9,8 +9,6 @@ import (
 
 	"github.com/tazzledazzle/click-haus-prof/telemetry-ingestion-pipeline/internal/counters"
 	"github.com/tazzledazzle/click-haus-prof/telemetry-ingestion-pipeline/internal/event"
-	"github.com/tazzledazzle/click-haus-prof/telemetry-ingestion-pipeline/internal/sample"
-	"github.com/tazzledazzle/click-haus-prof/telemetry-ingestion-pipeline/internal/validate"
 )
 
 // Row is a stored detail row.
@@ -72,6 +70,7 @@ type Flusher struct {
 	OnError func(error)   // optional, called for every failed attempt
 
 	OnReject func(Batch, error) // optional, called when a batch is dead-lettered
+	OnFlush  func(Stats)        // optional, called once per committed batch
 }
 
 // Flush writes one batch: save intent, insert, commit. A rejected batch is
@@ -81,55 +80,64 @@ func (f *Flusher) Flush(ctx context.Context, b Batch) error {
 		return fmt.Errorf("save intent: %w", err)
 	}
 
-	var (
-		valid []event.Event
-		rows  []Row
-		dead  []DeadLetter
-	)
+	start := time.Now()
+	var all Prepared
+	undecodable := 0
 	for _, r := range b.Records {
 		if r.Undecodable {
 			// The DLQ is at-least-once: a replay publishes it again.
 			if err := f.publish(ctx, b, r, "undecodable", nil); err != nil {
 				return err
 			}
+			undecodable++
 			continue
 		}
-		for _, e := range r.Events {
-			if e.Tenant == "" {
-				e.Tenant = event.UnknownTenant
-			}
-			if reason := validate.Reason(e); reason != "" {
-				dead = append(dead, DeadLetter{Offset: r.Offset, Reason: reason, Event: e})
-				continue
-			}
-			valid = append(valid, e) // counted before sampling
-			if rate, keep := sample.Decide(e, f.SampleRate); keep {
-				rows = append(rows, Row{Event: e, SampleRate: rate})
-			}
-		}
+		all.Add(r.Offset, r.Events, f.SampleRate)
 	}
 
-	if err := f.insert(ctx, b, valid, rows, dead); err != nil {
+	rejected, err := f.insert(ctx, b, all)
+	if err != nil {
 		return err
 	}
 
 	if err := f.Committer.Commit(ctx, b.TP, b.End+1, ""); err != nil {
 		return fmt.Errorf("commit: %w", err)
 	}
+
+	// Reported only after the commit, so retries are not counted twice.
+	if f.OnFlush != nil {
+		st := Stats{Undecodable: undecodable, Duration: time.Since(start)}
+		if rejected {
+			for _, r := range b.Records {
+				if !r.Undecodable {
+					st.Rejected += len(r.Events)
+					st.RejectedRecords++
+				}
+			}
+		} else {
+			st.Written = len(all.Valid)
+			st.Invalid = map[string]int{}
+			for _, d := range all.Dead {
+				st.Invalid[d.Reason]++
+			}
+		}
+		f.OnFlush(st)
+	}
 	return nil
 }
 
 // insert writes the batch, dead-lettering all of it if the database rejects it.
-func (f *Flusher) insert(ctx context.Context, b Batch, valid []event.Event, rows []Row, dead []DeadLetter) error {
+func (f *Flusher) insert(ctx context.Context, b Batch, p Prepared) (rejected bool, err error) {
 	token := b.Token()
+	valid, rows, dead := p.Valid, p.Rows, p.Dead
 	steps := []struct {
 		name string
 		n    int
 		run  func() error
 	}{
-		{"counters", len(valid), func() error { return f.Store.InsertCounters(ctx, token, counters.Aggregate(valid)) }},
-		{"rows", len(rows), func() error { return f.Store.InsertRows(ctx, token, rows) }},
-		{"deadletters", len(dead), func() error { return f.Store.InsertDeadLetters(ctx, token, dead) }},
+		{TableCounters, len(valid), func() error { return f.Store.InsertCounters(ctx, token, counters.Aggregate(valid)) }},
+		{TableRows, len(rows), func() error { return f.Store.InsertRows(ctx, token, rows) }},
+		{TableDeadLetters, len(dead), func() error { return f.Store.InsertDeadLetters(ctx, token, dead) }},
 	}
 	var inserted []string
 	for _, step := range steps {
@@ -138,14 +146,14 @@ func (f *Flusher) insert(ctx context.Context, b Batch, valid []event.Event, rows
 		}
 		err := step.run()
 		if errors.Is(err, ErrRejected) {
-			return f.reject(ctx, b, inserted, err)
+			return true, f.reject(ctx, b, inserted, err)
 		}
 		if err != nil {
-			return fmt.Errorf("insert %s: %w", step.name, err)
+			return false, fmt.Errorf("insert %s: %w", step.name, err)
 		}
 		inserted = append(inserted, step.name)
 	}
-	return nil
+	return false, nil
 }
 
 func (f *Flusher) reject(ctx context.Context, b Batch, inserted []string, cause error) error {

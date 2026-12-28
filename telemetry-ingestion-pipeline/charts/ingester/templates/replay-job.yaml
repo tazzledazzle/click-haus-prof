@@ -1,0 +1,24 @@
+{{- if .Values.replay.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: dlq-replay-{{ .Values.replay.runId }}
+spec:
+  backoffLimit: 0 # a person should read why it stopped
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: replay}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      containers:
+        - name: replay
+          image: {{ .Values.image }}
+          imagePullPolicy: IfNotPresent
+          command: ["/usr/local/bin/replay"]
+          args:
+            - -apply={{ .Values.replay.apply }}
+            - -skip-rejected={{ .Values.replay.skipRejected }}
+          env: {{- include "gbj.env" . | nindent 12 }}
+          securityContext: {{- include "gbj.securityContext" . | nindent 12 }}
+{{- end }}

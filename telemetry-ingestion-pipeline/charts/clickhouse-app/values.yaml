@@ -1,0 +1,8 @@
+image: clickhouse/clickhouse-server:26.12.10.4
+# Throwaway password for a local cluster. Supply a real one through a secret
+# manager anywhere else.
+password: gbj
+storage: 5Gi
+resources:
+  requests: {cpu: 200m, memory: 1Gi}
+  limits: {memory: 2Gi}

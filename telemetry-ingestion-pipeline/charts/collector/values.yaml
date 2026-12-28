@@ -1,0 +1,6 @@
+image: otel/opentelemetry-collector-contrib:0.167.0
+brokers: gbj-kafka-bootstrap:9092
+queueStorage: 2Gi
+resources:
+  requests: {cpu: 100m, memory: 256Mi}
+  limits: {memory: 768Mi}

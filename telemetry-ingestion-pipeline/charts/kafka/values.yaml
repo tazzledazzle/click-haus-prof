@@ -1,0 +1,18 @@
+version: 4.4.0
+# Use 3 brokers, replication 3 and minInSync 2 for failure tests.
+brokers: 1
+replication: 1
+minInSync: 1
+storage: 5Gi
+resources:
+  requests: {cpu: 200m, memory: 768Mi}
+  limits: {memory: 1Gi}
+topics:
+  events:
+    partitions: 12
+    retentionMs: 86400000 # 24 h
+    retentionBytes: 268435456 # per partition
+  dlq:
+    partitions: 1
+    retentionMs: 2592000000 # 30 days, to leave time to fix and replay
+    retentionBytes: 1073741824

@@ -1,0 +1,4 @@
+apiVersion: v2
+name: gbj-ingester
+description: GBJ ingester with its alerts, plus an opt-in dead-letter replay Job.
+version: 0.1.0

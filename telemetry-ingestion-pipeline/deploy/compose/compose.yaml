@@ -55,7 +55,7 @@ services:
     entrypoint: ["clickhouse-client", "--host", "clickhouse", "--user", "gbj", "--password", "gbj",
       "--database", "telemetry", "--queries-file", "/migrations/0001_init.sql"]
     volumes:
-      - ../../schema/migrations:/migrations:ro
+      - ../../charts/clickhouse-app/migrations:/migrations:ro
 
   # The collector runs as a non-root user and needs to own its queue volume.
   queue-perms:

@@ -1,0 +1,69 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-collector
+data:
+  config.yaml: |-
+    {{- .Files.Get "files/config.yaml" | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-collector
+  labels: {app.kubernetes.io/name: otel-collector}
+spec:
+  selector: {app.kubernetes.io/name: otel-collector}
+  ports:
+    - {name: otlp, port: 4317}
+    - {name: metrics, port: 8888}
+---
+# A StatefulSet so the queue volume follows the pod.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: otel-collector
+spec:
+  serviceName: otel-collector
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: otel-collector}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: otel-collector}
+      annotations:
+        checksum/config: {{ .Files.Get "files/config.yaml" | sha256sum }}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001}
+      containers:
+        - name: collector
+          image: {{ .Values.image }}
+          args: ["--config=/etc/otelcol/config.yaml"]
+          env:
+            - {name: KAFKA_BROKERS, value: {{ .Values.brokers | quote }}}
+          ports:
+            - {name: otlp, containerPort: 4317}
+            - {name: metrics, containerPort: 8888}
+          readinessProbe: {httpGet: {path: /, port: 13133}}
+          livenessProbe: {httpGet: {path: /, port: 13133}, initialDelaySeconds: 10}
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - {name: config, mountPath: /etc/otelcol}
+            - {name: queue, mountPath: /var/lib/otelcol}
+      volumes:
+        - name: config
+          configMap: {name: otel-collector}
+  volumeClaimTemplates:
+    - metadata: {name: queue}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: {{ .Values.queueStorage }}}}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: otel-collector
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: otel-collector}
+  endpoints:
+    - {port: metrics}

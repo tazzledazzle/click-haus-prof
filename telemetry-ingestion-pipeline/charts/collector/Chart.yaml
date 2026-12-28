@@ -1,0 +1,4 @@
+apiVersion: v2
+name: gbj-collector
+description: OpenTelemetry Collector with a persistent queue in front of Kafka.
+version: 0.1.0

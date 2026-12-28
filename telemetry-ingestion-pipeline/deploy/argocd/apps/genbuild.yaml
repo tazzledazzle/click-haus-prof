@@ -1,0 +1,19 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: genbuild
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  project: default
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: gbj
+  source:
+    repoURL: https://github.com/tazzledazzle/click-haus-prof.git
+    targetRevision: main
+    path: telemetry-ingestion-pipeline/charts/genbuild
+  # Load runs are started on purpose, never synced automatically.
+  syncPolicy:
+    syncOptions: [CreateNamespace=true]
