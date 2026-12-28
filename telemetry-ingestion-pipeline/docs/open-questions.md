@@ -9,6 +9,7 @@ Companions: [design](design.md), [stack](stack.md), [pitfalls](pitfalls.md).
 | Ingest path | Kafka replaces the disk spool | Spool, checkpoint, spool shedding levels and StatefulSet are removed |
 | Scope | Both README parts, phased | `tenant` added to the contract, sort keys and rollups |
 | Deploy target | kind now, cloud optional | Terraform creates the cluster and bootstraps Argo CD |
+| Flush boundaries (Q2) | Save the intended range in commit metadata | Implemented in `internal/flush` |
 | Wire format | OTLP logs | NDJSON endpoint and `batch_id` retry scheme are removed |
 
 ## Open
@@ -20,13 +21,12 @@ Each has a default that the design assumes until you change it.
 **Q1. How far must exactness reach?** Offset tokens stop duplicates created by the ingester. They cannot stop a retry before Kafka, which creates a second record. The earlier design covered this with a client `batch_id`; Collector batching removes that boundary.
 Default: claim exactness from Kafka to ClickHouse only, and measure the upstream duplicate rate. Alternative: deduplicate by event ID in the ingester, which needs state that survives rebalances.
 
-**Q2. Which flush-boundary strategy?** See [design, flush boundaries](design.md). Default: save the intended range in the commit metadata.
-
 **Q3. What is the hit rate?** The earlier query divided hits by all events, including executions and errors. If a miss is followed by an execution event, one action counts twice.
 Default: `hit / (hit + miss)` over `GetActionResult` only.
 
 **Q4. What machine runs the benchmarks?** CPU, memory and free disk decide the broker count and whether 50,000 events/s is a sensible target.
-Default: 3 small brokers if memory allows, otherwise 1 with the limitation stated.
+The development machine has 12 cores, 18 GB of memory and 25 GB of free disk, so disk is the tight limit.
+Default: 1 broker for development; decide on 3 after measuring disk use.
 
 ### Needed before the phase it affects
 
@@ -53,8 +53,8 @@ Default: expect lag-based autoscaling and confirm afterwards.
 **Q11. What does "Gopher-Basalt-Jetstream" refer to?** "Jetstream" usually means NATS JetStream, and this design uses Kafka. Keep the name, or rename it?
 Default: keep GBJ as a codename.
 
-**Q12. What is the repository name?** The folder is `click-haus-prof/telemetry-ingestion-pipeline`; the earlier Argo CD example points to `telemetry-pipeline`.
-Default: decide before writing the Argo CD manifests.
+**Q12. Which repository does Argo CD read?** The code uses the `click-haus-prof` remote; the earlier Argo CD example points to `telemetry-pipeline`.
+Default: `click-haus-prof`, path `telemetry-ingestion-pipeline/`.
 
 **Q13. Is there a deadline or time budget?** It determines whether phase 2 and a cloud run are realistic.
 Default: no deadline; phase order as written.

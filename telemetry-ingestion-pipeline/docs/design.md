@@ -122,22 +122,15 @@ A Deployment (it holds no local state), 2 replicas by default, at most one per p
 
 Packages: `internal/consume`, `internal/decode`, `internal/validate`, `internal/sample`, `internal/counters`, `internal/flush`, `internal/chwriter`, `internal/metrics`.
 
-### Flush boundaries (decision pending)
+### Flush boundaries (decided: save the intent)
 
 A replayed batch is dropped only if it has the **same token and contents** as the original. The token is `topic:partition:first_offset:last_offset`, so a restarted consumer must cut the batch at the same offsets. Time-based flushing does not do that by itself.
 
-```go
-// NextBoundary returns the last offset (inclusive) of the next batch for one partition.
-// pendingEnd is the end offset saved before an insert that was never confirmed,
-// or -1 when there is none.
-func NextBoundary(committed, pendingEnd, highWatermark int64, age time.Duration) (end int64, flush bool) {
-	// TODO: choose the replay strategy (open question Q2)
-}
-```
+Implemented in `internal/flush`. Until a saved range has been rebuilt, size and age limits and backpressure are ignored for that partition.
 
 | Strategy | How | Cost |
 |---|---|---|
-| A. Save the intent (recommended) | Before inserting, commit the start offset with the end offset in the commit metadata. On restart, rebuild exactly that range | One extra commit per batch |
+| A. Save the intent (chosen) | Before inserting, commit the start offset with the end offset in the commit metadata. On restart, rebuild exactly that range | One extra commit per batch |
 | B. Aligned windows | Cut at multiples of N offsets | No extra commit, but no time-based flush, so quiet partitions stall |
 | C. Accept duplicates | Flush whenever; rely on `ReplacingMergeTree` | Counters can double-count, which breaks a requirement |
 

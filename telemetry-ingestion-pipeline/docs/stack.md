@@ -2,7 +2,7 @@
 
 Companions: [design](design.md), [pitfalls](pitfalls.md), [open questions](open-questions.md).
 
-Pin every version at the start of implementation and record it here. No versions are pinned yet.
+Pinned for local development on 2026-12-28: Go 1.27.5, Kafka 4.4.0, ClickHouse 26.12.10.4, OpenTelemetry Collector contrib 0.167.0, franz-go 1.22.5. Kubernetes-side versions are not pinned yet.
 
 | Layer | Choice | Why | Alternative considered |
 |---|---|---|---|
