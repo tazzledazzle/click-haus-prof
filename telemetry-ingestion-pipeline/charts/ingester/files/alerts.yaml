@@ -30,13 +30,20 @@ groups:
           runbook: runbooks/alerts.md#gbjingesterdown
       - alert: GbjCollectorDroppingData
         expr: >
-          sum(rate(otelcol_exporter_send_failed_log_records_total[5m])) > 0
-          or sum(rate(otelcol_receiver_refused_log_records_total[5m])) > 0
+          sum(rate(otelcol_exporter_send_failed_log_records[5m])) > 0
+          or sum(rate(otelcol_receiver_refused_log_records[5m])) > 0
         for: 2m
         labels: {severity: page}
         annotations:
           summary: The Collector is refusing or failing to deliver events.
           runbook: runbooks/alerts.md#gbjcollectordroppingdata
+      - alert: GbjCollectorQueueFilling
+        expr: max(otelcol_exporter_queue_size / otelcol_exporter_queue_capacity) > 0.5
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: The Collector queue is filling; events are refused once it is full.
+          runbook: runbooks/alerts.md#gbjcollectorqueuefilling
       - alert: GbjDeadLetterSpike
         expr: >
           sum(rate(gbj_events_total{result="invalid"}[10m]))
@@ -55,38 +62,38 @@ groups:
         expr: &lost >
           (
             (sum(rate(gbj_events_total{result="rejected"}[5m])) or vector(0))
-            + (sum(rate(otelcol_exporter_send_failed_log_records_total[5m])) or vector(0))
-            + (sum(rate(otelcol_receiver_refused_log_records_total[5m])) or vector(0))
+            + (sum(rate(otelcol_exporter_send_failed_log_records[5m])) or vector(0))
+            + (sum(rate(otelcol_receiver_refused_log_records[5m])) or vector(0))
           ) / clamp_min(
-            sum(rate(otelcol_receiver_accepted_log_records_total[5m]))
-            + (sum(rate(otelcol_receiver_refused_log_records_total[5m])) or vector(0)), 1)
+            sum(rate(otelcol_receiver_accepted_log_records[5m]))
+            + (sum(rate(otelcol_receiver_refused_log_records[5m])) or vector(0)), 1)
       - record: gbj:lost_ratio:30m
         expr: >
           (
             (sum(rate(gbj_events_total{result="rejected"}[30m])) or vector(0))
-            + (sum(rate(otelcol_exporter_send_failed_log_records_total[30m])) or vector(0))
-            + (sum(rate(otelcol_receiver_refused_log_records_total[30m])) or vector(0))
+            + (sum(rate(otelcol_exporter_send_failed_log_records[30m])) or vector(0))
+            + (sum(rate(otelcol_receiver_refused_log_records[30m])) or vector(0))
           ) / clamp_min(
-            sum(rate(otelcol_receiver_accepted_log_records_total[30m]))
-            + (sum(rate(otelcol_receiver_refused_log_records_total[30m])) or vector(0)), 1)
+            sum(rate(otelcol_receiver_accepted_log_records[30m]))
+            + (sum(rate(otelcol_receiver_refused_log_records[30m])) or vector(0)), 1)
       - record: gbj:lost_ratio:1h
         expr: >
           (
             (sum(rate(gbj_events_total{result="rejected"}[1h])) or vector(0))
-            + (sum(rate(otelcol_exporter_send_failed_log_records_total[1h])) or vector(0))
-            + (sum(rate(otelcol_receiver_refused_log_records_total[1h])) or vector(0))
+            + (sum(rate(otelcol_exporter_send_failed_log_records[1h])) or vector(0))
+            + (sum(rate(otelcol_receiver_refused_log_records[1h])) or vector(0))
           ) / clamp_min(
-            sum(rate(otelcol_receiver_accepted_log_records_total[1h]))
-            + (sum(rate(otelcol_receiver_refused_log_records_total[1h])) or vector(0)), 1)
+            sum(rate(otelcol_receiver_accepted_log_records[1h]))
+            + (sum(rate(otelcol_receiver_refused_log_records[1h])) or vector(0)), 1)
       - record: gbj:lost_ratio:6h
         expr: >
           (
             (sum(rate(gbj_events_total{result="rejected"}[6h])) or vector(0))
-            + (sum(rate(otelcol_exporter_send_failed_log_records_total[6h])) or vector(0))
-            + (sum(rate(otelcol_receiver_refused_log_records_total[6h])) or vector(0))
+            + (sum(rate(otelcol_exporter_send_failed_log_records[6h])) or vector(0))
+            + (sum(rate(otelcol_receiver_refused_log_records[6h])) or vector(0))
           ) / clamp_min(
-            sum(rate(otelcol_receiver_accepted_log_records_total[6h]))
-            + (sum(rate(otelcol_receiver_refused_log_records_total[6h])) or vector(0)), 1)
+            sum(rate(otelcol_receiver_accepted_log_records[6h]))
+            + (sum(rate(otelcol_receiver_refused_log_records[6h])) or vector(0)), 1)
       - alert: GbjErrorBudgetFastBurn
         expr: gbj:lost_ratio:1h > 14 * 0.001 and gbj:lost_ratio:5m > 14 * 0.001
         labels: {severity: page}

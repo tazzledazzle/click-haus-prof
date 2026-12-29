@@ -62,7 +62,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(otelcol_receiver_accepted_log_records_total[1m]))",
+          "expr": "sum(rate(otelcol_receiver_accepted_log_records[1m]))",
           "legendFormat": "accepted"
         },
         {
@@ -71,7 +71,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(otelcol_receiver_refused_log_records_total[1m]))",
+          "expr": "sum(rate(otelcol_receiver_refused_log_records[1m]))",
           "legendFormat": "refused"
         },
         {
@@ -80,7 +80,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(otelcol_exporter_send_failed_log_records_total[1m]))",
+          "expr": "sum(rate(otelcol_exporter_send_failed_log_records[1m]))",
           "legendFormat": "send failed"
         }
       ],

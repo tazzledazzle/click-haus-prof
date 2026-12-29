@@ -26,11 +26,41 @@ Ports on 127.0.0.1: Kafka 19092, ClickHouse 19000 and 18123, OTLP 14317. Credent
 | `internal/{validate,sample,counters,gen}` | Pure logic |
 | `charts/clickhouse-app/migrations` | ClickHouse schema, also used by Compose and tests |
 | `deploy/compose` | Local stack |
+| `cmd/replay`, `internal/replay` | Dead-letter replay |
+| `internal/metrics` | Ingester metrics |
+| `charts/` | Helm charts, including dashboards and alerts |
+| `deploy/argocd` | Argo CD applications |
+| `terraform/envs/kind` | Cluster and Argo CD |
+| `runbooks/` | One section per alert |
+
+## Kubernetes
+
+Needs kind, Terraform, Helm and kubectl, about 8 GB for Docker and 10 GB of free disk. The cluster has its own kubeconfig at `terraform/envs/kind/kubeconfig`; your current context is not changed.
+
+```sh
+make kind-up        # cluster and Argo CD
+make kind-install   # everything else, with Helm from the working tree
+make grafana
+export KUBECONFIG=$PWD/terraform/envs/kind/kubeconfig
+helm upgrade --install genbuild charts/genbuild -n gbj --set rate=1000 --set seed=1
+make kind-down
+```
+
+To deploy through Argo CD instead: push the code, then run `make kind-up kind-load argo-up`. A private repository also needs credentials in Argo CD.
+
+## Replaying dead letters
+
+```sh
+CLICKHOUSE_PASSWORD=gbj go run ./cmd/replay          # dry run
+CLICKHOUSE_PASSWORD=gbj go run ./cmd/replay -apply
+```
+
+It inserts straight into ClickHouse, skipping the tables that already hold each batch, and remembers its position. In the cluster, set `replay.enabled` on the ingester chart. Run one at a time. If the ingester restarted around the time of a rejection, the batch may have been inserted afterwards; check before applying.
 
 ## Not built yet
 
-- Prometheus metrics and Grafana dashboards
-- Terraform, Helm charts, Argo CD applications, CI and container images
-- Generator stages from a config file, fault injection, log-normal invocation sizes
-- A tool to replay the dead-letter topic, and an alert on rejections (today they are only logged). See "Rejected batches" in [the design](docs/design.md) before replaying by hand
-- Phase 2: quotas, limits, cost attribution, SLOs and runbooks
+- CI and a published image
+- The cloud Terraform environment
+- Generator metrics, stages from a config file, fault injection, log-normal invocation sizes
+- A load-test dashboard and a freshness alert
+- Phase 2: quotas, limits, cost attribution, game day, autoscaling

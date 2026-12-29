@@ -54,6 +54,9 @@ Each entry gives the failure, the guard and how to prove the guard works. Compan
 | ClickHouse's Prometheus endpoint is not enabled | Enable it in the server config and verify the target is up |
 | Secrets committed to the GitOps repo | Sealed Secrets or External Secrets |
 
+| Collector metric names differ from what examples show (no `_total` suffix here), so alerts never fire | Read names from a running Collector; a test pins them | Force export failures and query the alert |
+| The ClickHouse 26.12 image has no shell, so scripted Jobs cannot start | Call `clickhouse-client` directly | Install the chart on a fresh cluster |
+
 ## Benchmarking
 
 | Pitfall | Guard |

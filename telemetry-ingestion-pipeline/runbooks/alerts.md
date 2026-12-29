@@ -29,6 +29,10 @@ Check flush errors and duration first. If inserts are healthy, add ingester repl
 
 Events are being lost now. Check that Kafka is ready (`kubectl get kafka,kafkatopic`) and whether the queue volume is full (`kubectl logs sts/otel-collector`).
 
+## GbjCollectorQueueFilling
+
+Kafka is not accepting writes fast enough. Check `kubectl get kafka,kafkatopic` and broker disk. Once the queue is full, events are refused and lost.
+
 ## GbjDeadLetterSpike
 
 `SELECT reason, count() FROM telemetry.dead_letter_events WHERE received > now() - INTERVAL 1 HOUR GROUP BY reason`

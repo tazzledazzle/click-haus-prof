@@ -154,7 +154,7 @@ The DLQ has finite retention. Alert on any rejection, and fix and replay before 
 
 ## 6. ClickHouse
 
-Versioned SQL in `schema/migrations/`, applied by an idempotent Job. `tenant` leads every sort key.
+Versioned SQL in `charts/clickhouse-app/migrations/`, applied by an idempotent Job. `tenant` leads every sort key.
 
 ```sql
 CREATE TABLE IF NOT EXISTS action_requests
@@ -259,18 +259,16 @@ Page on fast burn (14x over 1 h and 5 min); ticket on slow burn (6x over 6 h and
 | Wave | Applications |
 |---|---|
 | -3 | Strimzi operator, ClickHouse operator, kube-prometheus-stack |
-| -2 | Kafka cluster and topics, ClickHouse installation |
-| -1 | Schema migration Job |
+| -2 | Kafka, ClickHouse (the schema Job runs as its post-sync hook) |
 | 0 | OTel Collector, ingester |
 | 1 | Dashboards |
 | manual | genbuild load runs |
 
 ```text
-cmd/{genbuild,ingester}   internal/...
-schema/migrations/        grafana/dashboards/
-charts/{kafka,collector,ingester,genbuild,clickhouse-app,dashboards}/
-deploy/argocd/            deploy/env/kind/
-terraform/{modules,envs/kind,envs/cloud}
+cmd/{genbuild,ingester,replay}   internal/...
+charts/{kafka,clickhouse-app,collector,ingester,genbuild,dashboards}/
+deploy/{argocd,compose,env/kind}/
+terraform/envs/{kind,cloud}
 runbooks/   Makefile
 ```
 
